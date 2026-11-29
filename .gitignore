@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Forensic evidence / raw dumps / local case outputs (never commit device dumps!)
+cases/
+evidence/
+dumps/
+*.bin
+*.img
+*.raw
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
