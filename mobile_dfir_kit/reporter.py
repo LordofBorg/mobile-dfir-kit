@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 from mobile_dfir_kit.custody import redact_sensitive
 from mobile_dfir_kit.models import CaseReport
@@ -12,6 +13,16 @@ def _collect_secrets(report: CaseReport) -> list[str]:
     if report.device and report.device.serial:
         secrets.append(report.device.serial)
     return secrets
+
+
+def _redact_json_value(value: Any, extra_secrets: list[str]) -> Any:
+    if isinstance(value, str):
+        return redact_sensitive(value, extra_secrets=extra_secrets)
+    if isinstance(value, list):
+        return [_redact_json_value(item, extra_secrets) for item in value]
+    if isinstance(value, dict):
+        return {k: _redact_json_value(v, extra_secrets) for k, v in value.items()}
+    return value
 
 
 def render_markdown_report(report: CaseReport, redact: bool = True) -> str:
@@ -158,9 +169,10 @@ def write_reports(case_dir: Path, report: CaseReport, redact: bool = True) -> tu
     json_path = case_dir / "report.json"
 
     md_text = render_markdown_report(report, redact=redact)
-    raw_json = json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    payload = report.to_dict()
     if redact:
-        raw_json = redact_sensitive(raw_json, extra_secrets=_collect_secrets(report))
+        payload = _redact_json_value(payload, _collect_secrets(report))
+    raw_json = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
     md_path.write_text(md_text, encoding="utf-8")
     json_path.write_text(raw_json, encoding="utf-8")

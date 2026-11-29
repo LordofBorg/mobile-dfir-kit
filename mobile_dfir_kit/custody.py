@@ -10,6 +10,7 @@ from mobile_dfir_kit.models import CustodyRecord, CustodyVerificationResult
 
 _IMEI_RE = re.compile(r"\b\d{15}\b")
 _MAC_RE = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")
+_WIN_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
 
 
 def sha256_file(path: Path) -> str:
@@ -77,7 +78,11 @@ def verify_manifest(manifest_path: Path) -> CustodyVerificationResult:
 
     for item in payload.get("records", []):
         rel_path = item["rel_path"]
-        target = Path(rel_path) if Path(rel_path).is_absolute() else (base_dir / rel_path)
+        is_foreign_abs = rel_path.startswith("/") or bool(_WIN_ABS_RE.match(rel_path))
+        if is_foreign_abs:
+            target = Path(rel_path)
+        else:
+            target = base_dir.joinpath(*rel_path.replace("\\", "/").split("/"))
         if not target.is_file():
             missing.append(rel_path)
             continue

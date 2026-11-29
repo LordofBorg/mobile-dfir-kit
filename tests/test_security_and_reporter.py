@@ -58,6 +58,37 @@ class TestSecurityAndReporter(unittest.TestCase):
             parsed = json.loads(json_text)
             self.assertEqual(parsed["device"]["serial"], "[REDACTED]")
 
+    def test_write_reports_numeric_serial_preserves_valid_json(self) -> None:
+        profile = DeviceProfile(
+            serial="1024",
+            manufacturer="HONOR",
+            model="CRT-LX1",
+            soc_hardware="mt6768",
+            android_version="12",
+            security_patch="2023-05-01",
+            crypto_type="file",
+            crypto_state="encrypted",
+            verified_boot_state="green",
+            selinux_mode="Enforcing",
+            debuggable="0",
+            airplane_mode_on=True,
+        )
+        dumps = [
+            DumpAnalysis("a.bin", 1024, "abc", 1.0, 2, 10, 1024, 0, "plaintext_or_structured")
+        ]
+        report = CaseReport(
+            case_id="honor-num",
+            generated_at="2026-11-29T19:30:00Z",
+            device=profile,
+            dumps=dumps,
+            security=evaluate_security(profile, dumps=dumps),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            _, json_path = write_reports(Path(tmp), report, redact=True)
+            parsed = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["device"]["serial"], "[REDACTED]")
+            self.assertEqual(parsed["dumps"][0]["size_bytes"], 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

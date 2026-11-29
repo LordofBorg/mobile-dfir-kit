@@ -98,7 +98,7 @@ def inspect_sqlite_schema(path: Path) -> tuple[dict[str, int], list[str]]:
     tables: dict[str, int] = {}
     notes: list[str] = []
     try:
-        uri = f"file:{path.resolve().as_posix()}?mode=ro"
+        uri = f"{path.resolve().as_uri()}?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as conn:
             rows = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"

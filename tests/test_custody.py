@@ -52,6 +52,27 @@ class TestCustody(unittest.TestCase):
         self.assertNotIn("AA:BB:CC:DD:EE:FF", redacted)
         self.assertNotIn("SN99887766", redacted)
 
+    def test_verify_manifest_handles_foreign_absolute_and_backslash_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            case_dir = Path(tmp)
+            raw = case_dir / "raw" / "a.txt"
+            raw.parent.mkdir(parents=True)
+            raw.write_text("ok", encoding="utf-8")
+            manifest = build_manifest(case_dir, [raw])
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            payload["records"][0]["rel_path"] = "raw\\a.txt"
+            payload["records"].append({"rel_path": "/nonexistent/linux/path.bin", "sha256": "00", "size_bytes": 1})
+            payload["records"].append({"rel_path": "Z:/nonexistent/win/path.bin", "sha256": "00", "size_bytes": 1})
+            manifest.write_text(json.dumps(payload), encoding="utf-8")
+
+            res = verify_manifest(manifest)
+            self.assertFalse(res.valid)
+            self.assertEqual(res.matched, ["raw\\a.txt"])
+            self.assertEqual(
+                res.missing,
+                ["/nonexistent/linux/path.bin", "Z:/nonexistent/win/path.bin"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

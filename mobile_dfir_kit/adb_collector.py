@@ -13,7 +13,9 @@ from mobile_dfir_kit.models import DeviceProfile
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 _GETPROP_RE = re.compile(r"^\[(?P<key>[^\]]+)\]:\s*\[(?P<val>.*)\]\s*$")
-_LS_FILE_RE = re.compile(r"^-[rwxstST-]{9}\s+\S+\s+\S+\s+\S+\s+(?P<size>\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(?P<name>.+)$")
+_LS_FILE_RE = re.compile(
+    r"^-[rwxstST-]{9}[.+@]?\s+\S+\s+\S+\s+\S+\s+(?P<size>\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(?P<name>.+)$"
+)
 
 
 def find_adb(explicit_path: Path | None = None) -> Path:
@@ -65,8 +67,17 @@ def _select_device(adb: Path, serial: str | None, runner: Runner) -> str:
         raise RuntimeError(f"adb devices failed: {res.stderr.strip()}")
 
     devices: dict[str, str] = {}
-    for line in res.stdout.splitlines()[1:]:
-        parts = line.strip().split()
+    in_device_list = False
+    for line in res.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped == "List of devices attached":
+            in_device_list = True
+            continue
+        if not in_device_list:
+            continue
+        parts = stripped.split()
         if len(parts) >= 2:
             devices[parts[0]] = parts[1]
 
@@ -113,7 +124,7 @@ def _pull_bounded_sdcard(
                 continue
             size = int(m.group("size"))
             name = m.group("name").strip()
-            if not name or name in (".", ".."):
+            if not name or name in (".", "..") or Path(name).name != name:
                 continue
             if size > max_bytes:
                 warnings.append(f"Skipped oversized file {remote_dir}/{name} ({size} B > {max_bytes} B)")

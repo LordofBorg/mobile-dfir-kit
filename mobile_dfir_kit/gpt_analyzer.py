@@ -43,6 +43,8 @@ def parse_gpt(data: bytes, sector_size: int = 512) -> GptTable:
         raise ValueError(f"Unsupported sector size: {sector_size}")
 
     if len(data) >= sector_size + _GPT_HEADER_MIN_SIZE and data[sector_size : sector_size + 8] == b"EFI PART":
+        if data[510:512] != b"\x55\xaa":
+            raise ValueError("Missing protective MBR 0x55AA signature at offset 510")
         header_offset = sector_size
     elif len(data) >= _GPT_HEADER_MIN_SIZE and data[0:8] == b"EFI PART":
         header_offset = 0

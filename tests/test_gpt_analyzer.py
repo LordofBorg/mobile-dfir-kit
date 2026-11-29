@@ -69,6 +69,17 @@ class TestGptAnalyzer(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_gpt(b"\x00" * 2048, sector_size=512)
 
+    def test_parse_gpt_rejects_invalid_mbr_signature_and_accepts_mbrless_lba1(self) -> None:
+        valid = bytearray(build_synthetic_gpt(512))
+        valid[510:512] = b"\x00\x00"
+        with self.assertRaises(ValueError):
+            parse_gpt(bytes(valid), sector_size=512)
+
+        mbrless = build_synthetic_gpt(512)[512:]
+        table = parse_gpt(mbrless, sector_size=512)
+        self.assertTrue(table.header_crc_verified)
+        self.assertEqual(table.partitions[0].name, "frp")
+
     def test_entropy_and_sparse_frp_flag_detection(self) -> None:
         self.assertEqual(shannon_entropy(b""), 0.0)
         self.assertEqual(shannon_entropy(b"\x00" * 1024), 0.0)

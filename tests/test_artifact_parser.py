@@ -66,6 +66,18 @@ class TestArtifactParser(unittest.TestCase):
             timeline = build_timeline([], entries)
             self.assertEqual(len(timeline), 4)
 
+    def test_inspect_sqlite_handles_hash_and_spaces_in_filename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "notes #1.db"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+                conn.execute("INSERT INTO items (id) VALUES (1)")
+                conn.commit()
+            entries = inspect_pulled_files(root)
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0].sqlite_tables, {"items": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

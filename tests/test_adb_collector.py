@@ -96,6 +96,64 @@ class TestAdbCollector(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 collect_triage(Path(tmp), pull_sdcard=False, runner=unauth_runner, adb_path=fake_adb)
 
+    def test_select_device_ignores_adb_daemon_startup_banner(self) -> None:
+        def banner_runner(cmd: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "* daemon not running; starting now at tcp:5037\n"
+                "* daemon started successfully\n"
+                "List of devices attached\n\n",
+                "",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_adb = Path(tmp) / "fake_adb"
+            fake_adb.write_text("", encoding="utf-8")
+            with self.assertRaises(RuntimeError) as ctx:
+                collect_triage(Path(tmp), pull_sdcard=False, runner=banner_runner, adb_path=fake_adb)
+            self.assertIn("No Android devices detected", str(ctx.exception))
+
+    def test_collect_triage_pulls_sdcard_with_selinux_suffix_missing_dirs_and_size_limit(self) -> None:
+        def sdcard_runner(cmd: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
+            joined = " ".join(cmd)
+            if joined.endswith("devices"):
+                return subprocess.CompletedProcess(cmd, 0, "List of devices attached\nHONOR1\tdevice\n", "")
+            if "airplane_mode_on" in joined:
+                return subprocess.CompletedProcess(cmd, 0, "1\n", "")
+            if "ls -la /sdcard/Download" in joined:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    "total 16\n"
+                    "-rw-rw----. 1 u0_a123 media_rw 12 2026-11-29 18:10 note.txt\n"
+                    "-rw-rw----. 1 u0_a123 media_rw 52428800 2026-11-29 18:11 huge.bin\n",
+                    "",
+                )
+            if "ls -la /sdcard/" in joined:
+                return subprocess.CompletedProcess(cmd, 1, "", "ls: /sdcard/Documents: No such file or directory")
+            if " pull " in joined:
+                dest = Path(cmd[-1])
+                dest.write_text("hello-dfir", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "1 file pulled.", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            case_dir = Path(tmp)
+            fake_adb = case_dir / "fake_adb"
+            fake_adb.write_text("", encoding="utf-8")
+            profile = collect_triage(
+                case_dir,
+                pull_sdcard=True,
+                max_file_mb=25,
+                runner=sdcard_runner,
+                adb_path=fake_adb,
+            )
+            pulled = case_dir / "raw" / "adb" / "sdcard" / "Download" / "note.txt"
+            self.assertTrue(pulled.is_file())
+            self.assertFalse((case_dir / "raw" / "adb" / "sdcard" / "Download" / "huge.bin").exists())
+            self.assertTrue(any("oversized" in w for w in profile.warnings))
+
 
 if __name__ == "__main__":
     unittest.main()
