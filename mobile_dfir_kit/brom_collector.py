@@ -134,8 +134,8 @@ def collect_brom(
             warnings.append(f"mtkclient printgpt returned {printgpt_res.returncode}: {printgpt_res.stderr.strip()}")
 
         gpt_bin = raw_brom / "gpt.bin"
-        sectors_to_read = "34" if sector_size == 512 else "6"
-        ro_res = run([*mtk_cmd, "ro", "0", sectors_to_read, str(gpt_bin)])
+        gpt_bytes_len = str(34 * 512 if sector_size == 512 else 6 * 4096)
+        ro_res = run([*mtk_cmd, "ro", "0", gpt_bytes_len, str(gpt_bin)])
         if ro_res.returncode == 0 and gpt_bin.is_file() and gpt_bin.stat().st_size > 0:
             gpt_table = parse_gpt(gpt_bin.read_bytes(), sector_size=sector_size)
             (state_dir / "gpt.json").write_text(

@@ -69,9 +69,10 @@ class TestBromCollector(unittest.TestCase):
                 if "printgpt" in cmd:
                     return subprocess.CompletedProcess(cmd, 0, "GPT Table:\nfrp: 2048..3071\n", "")
                 if "ro" in cmd:
+                    self.assertEqual(cmd[-3:], ["0", "17408", str(case_dir / "raw" / "brom" / "gpt.bin")])
                     out_gpt = Path(cmd[-1])
                     out_gpt.write_bytes(build_synthetic_gpt(512))
-                    return subprocess.CompletedProcess(cmd, 0, "Read 34 sectors OK\n", "")
+                    return subprocess.CompletedProcess(cmd, 0, "Dumped offset 0x0 with length 0x4400\n", "")
                 if "r" in cmd:
                     out_paths = cmd[-1].split(",")
                     Path(out_paths[0]).write_bytes(b"\x00" * 4095 + b"\x01")
