@@ -73,6 +73,15 @@ class DumpAnalysis(SerializableMixin):
 
 
 @dataclass
+class BromCollectionResult(SerializableMixin):
+    """Summary of low-level MediaTek BootROM acquisition via mtkclient."""
+
+    gpt: GptTable | None = None
+    dumps: list[DumpAnalysis] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ArtifactEntry(SerializableMixin):
     """Metadata summary for an acquired user/shared-storage artifact."""
 

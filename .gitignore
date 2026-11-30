@@ -6,6 +6,10 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# Local external tools (must be placed in project root, never committed)
+platform-tools/
+mtkclient/
+
 # Forensic evidence / raw dumps / local case outputs (never commit device dumps!)
 cases/
 evidence/

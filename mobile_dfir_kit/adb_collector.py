@@ -2,7 +2,6 @@
 
 import json
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,30 +11,46 @@ from mobile_dfir_kit.custody import build_manifest
 from mobile_dfir_kit.models import DeviceProfile
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PLATFORM_TOOLS_DIR = PROJECT_ROOT / "platform-tools"
 _GETPROP_RE = re.compile(r"^\[(?P<key>[^\]]+)\]:\s*\[(?P<val>.*)\]\s*$")
 _LS_FILE_RE = re.compile(
     r"^-[rwxstST-]{9}[.+@]?\s+\S+\s+\S+\s+\S+\s+(?P<size>\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(?P<name>.+)$"
 )
 
 
-def find_adb(explicit_path: Path | None = None) -> Path:
-    """Locate adb executable on PATH or sibling platform-tools directory."""
+def _adb_executable_name() -> str:
+    return "adb.exe" if sys.platform == "win32" else "adb"
+
+
+def find_adb(
+    explicit_path: Path | None = None,
+    platform_tools_dir: Path | None = None,
+) -> Path:
+    """Locate adb executable inside the project platform-tools folder or an explicit path."""
+    exe_name = _adb_executable_name()
+
     if explicit_path is not None:
         if explicit_path.is_file():
             return explicit_path
+        if explicit_path.is_dir():
+            candidate = explicit_path / exe_name
+            if candidate.is_file():
+                return candidate
         raise FileNotFoundError(f"Explicit adb path not found: {explicit_path}")
 
-    on_path = shutil.which("adb")
-    if on_path:
-        return Path(on_path)
+    tools_dir = platform_tools_dir if platform_tools_dir is not None else DEFAULT_PLATFORM_TOOLS_DIR
+    candidate = tools_dir / exe_name
+    if candidate.is_file():
+        return candidate
 
-    exe_name = "adb.exe" if sys.platform == "win32" else "adb"
-    sibling = Path(__file__).resolve().parent.parent.parent / "platform-tools" / exe_name
-    if sibling.is_file():
-        return sibling
-
+    if platform_tools_dir is not None:
+        raise FileNotFoundError(
+            f"Could not locate '{exe_name}' in specified platform-tools directory: {tools_dir}"
+        )
     raise FileNotFoundError(
-        "Could not locate 'adb'. Add Android platform-tools to PATH or pass --adb-path."
+        f"Could not locate '{exe_name}' in project platform-tools directory: {tools_dir}. "
+        "Place 'platform-tools' inside the project folder or pass --platform-tools / --adb-path."
     )
 
 
@@ -146,10 +161,11 @@ def collect_triage(
     require_airplane_mode: bool = False,
     runner: Runner | None = None,
     adb_path: Path | None = None,
+    platform_tools_dir: Path | None = None,
 ) -> DeviceProfile:
     """Run read-only ADB triage, persist raw outputs and state, and hash raw evidence."""
     run = runner or _default_runner
-    adb = find_adb(adb_path)
+    adb = find_adb(explicit_path=adb_path, platform_tools_dir=platform_tools_dir)
     target_serial = _select_device(adb, serial, run)
 
     raw_dir = case_dir / "raw" / "adb"

@@ -1,11 +1,13 @@
 """Pure-Python GUID Partition Table (GPT) parser and Shannon entropy dump analyzer."""
 
+import json
 import math
 import struct
 import uuid
 import zlib
 from collections import Counter
 from pathlib import Path
+from typing import Iterable
 
 from mobile_dfir_kit.custody import sha256_file
 from mobile_dfir_kit.models import DumpAnalysis, GptPartition, GptTable
@@ -145,3 +147,18 @@ def analyze_dump(path: Path) -> DumpAnalysis:
         last_byte=last_byte,
         classification=classify_entropy(entropy, unique_bytes),
     )
+
+
+def save_dumps_state(state_dir: Path, dumps: Iterable[DumpAnalysis]) -> None:
+    """Persist and merge analyzed dump summaries into state/dumps.json."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    dumps_path = state_dir / "dumps.json"
+    existing: dict[str, DumpAnalysis] = {}
+    if dumps_path.is_file():
+        for item in json.loads(dumps_path.read_text(encoding="utf-8")):
+            entry = DumpAnalysis(**item)
+            existing[entry.file_name] = entry
+    for dump in dumps:
+        existing[dump.file_name] = dump
+    ordered = [existing[k].to_dict() for k in sorted(existing)]
+    dumps_path.write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

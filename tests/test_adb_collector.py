@@ -1,15 +1,55 @@
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import mobile_dfir_kit.adb_collector as adb_collector
 from mobile_dfir_kit.adb_collector import collect_triage, find_adb, parse_getprop
 
 
 class TestAdbCollector(unittest.TestCase):
-    def test_find_adb_discovers_sibling_platform_tools(self) -> None:
+    def test_find_adb_discovers_project_platform_tools(self) -> None:
         adb = find_adb()
-        self.assertTrue(adb.name.startswith("adb"))
+        expected_name = "adb.exe" if sys.platform == "win32" else "adb"
+        self.assertEqual(adb, adb_collector.DEFAULT_PLATFORM_TOOLS_DIR / expected_name)
+        self.assertTrue(adb.is_file())
+
+    def test_find_adb_does_not_fallback_to_system_path(self) -> None:
+        exe_name = "adb.exe" if sys.platform == "win32" else "adb"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            path_dir = tmp_path / "on_path"
+            path_dir.mkdir()
+            (path_dir / exe_name).write_text("", encoding="utf-8")
+            missing_project_tools = tmp_path / "missing_platform_tools"
+
+            with (
+                patch.dict(os.environ, {"PATH": str(path_dir)}),
+                patch.object(adb_collector, "DEFAULT_PLATFORM_TOOLS_DIR", missing_project_tools),
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    find_adb()
+
+    def test_find_adb_accepts_custom_platform_tools_dir_and_explicit_path(self) -> None:
+        exe_name = "adb.exe" if sys.platform == "win32" else "adb"
+        with tempfile.TemporaryDirectory() as tmp:
+            tools_dir = Path(tmp) / "custom-platform-tools"
+            tools_dir.mkdir()
+            custom_adb = tools_dir / exe_name
+            custom_adb.write_text("", encoding="utf-8")
+
+            self.assertEqual(find_adb(platform_tools_dir=tools_dir), custom_adb)
+            self.assertEqual(find_adb(explicit_path=custom_adb), custom_adb)
+            self.assertEqual(find_adb(explicit_path=tools_dir), custom_adb)
+
+            with self.assertRaises(FileNotFoundError):
+                find_adb(platform_tools_dir=Path(tmp) / "nonexistent")
+            with self.assertRaises(FileNotFoundError):
+                find_adb(explicit_path=Path(tmp) / "missing_adb")
 
     def test_parse_getprop_and_collect_triage_with_mock_runner(self) -> None:
         getprop_out = (
