@@ -1,46 +1,23 @@
-"""Pure-Python GUID Partition Table (GPT) parser and Shannon entropy dump analyzer."""
+"""Pure-Python GUID Partition Table (GPT) parser for 512B eMMC and 4096B UFS dumps."""
 
 import json
-import math
 import struct
 import uuid
 import zlib
-from collections import Counter
 from pathlib import Path
-from typing import Iterable
 
-from mobile_dfir_kit.custody import sha256_file
-from mobile_dfir_kit.models import DumpAnalysis, GptPartition, GptTable
+from mobile_dfir_kit.models import GptPartition, GptTable
 
 _GPT_HEADER_FMT = "<8sIIIIQQQQ16sQIII"
 _GPT_HEADER_MIN_SIZE = 92
 _EMPTY_GUID = b"\x00" * 16
 
 
-def shannon_entropy(data: bytes) -> float:
-    """Calculate Shannon entropy in bits per byte (0.0 to 8.0)."""
-    if not data:
-        return 0.0
-    total = len(data)
-    counts = Counter(data)
-    entropy = 0.0
-    for count in counts.values():
-        prob = count / total
-        entropy -= prob * math.log2(prob)
-    return round(entropy, 4)
-
-
-def classify_entropy(entropy: float, unique_bytes: int) -> str:
-    """Classify dump payload randomness into plaintext, structured, or encrypted."""
-    if entropy < 0.5 or unique_bytes <= 1:
-        return "empty_or_uniform"
-    if entropy < 6.8:
-        return "plaintext_or_structured"
-    return "compressed_or_encrypted"
-
-
 def parse_gpt(data: bytes, sector_size: int = 512) -> GptTable:
-    """Parse primary GPT header and partition entries from a raw binary image."""
+    """Parse primary GPT header and partition entries from raw binary bytes.
+
+    Raises ValueError if the protective MBR, EFI PART signature, or header CRC32 is invalid.
+    """
     if sector_size not in (512, 4096):
         raise ValueError(f"Unsupported sector size: {sector_size}")
 
@@ -78,7 +55,11 @@ def parse_gpt(data: bytes, sector_size: int = 512) -> GptTable:
 
     crc_buf = bytearray(data[header_offset : header_offset + header_size])
     crc_buf[16:20] = b"\x00\x00\x00\x00"
-    header_crc_verified = (zlib.crc32(crc_buf) & 0xFFFFFFFF) == header_crc32
+    computed_hdr_crc = zlib.crc32(crc_buf) & 0xFFFFFFFF
+    if computed_hdr_crc != header_crc32:
+        raise ValueError(
+            f"GPT header CRC32 mismatch: expected 0x{header_crc32:08X}, got 0x{computed_hdr_crc:08X}"
+        )
 
     entry_offset = header_offset + max(1, entry_lba - my_lba) * sector_size
     expected_array_len = num_entries * entry_size
@@ -122,43 +103,15 @@ def parse_gpt(data: bytes, sector_size: int = 512) -> GptTable:
         sector_size=sector_size,
         disk_guid=str(uuid.UUID(bytes_le=disk_guid_raw)).upper(),
         last_usable_lba=last_usable_lba,
-        header_crc_verified=header_crc_verified,
+        header_crc_verified=True,
         array_crc_verified=array_crc_verified,
         partitions=partitions,
     )
 
 
-def analyze_dump(path: Path) -> DumpAnalysis:
-    """Compute SHA-256, Shannon entropy, and sparse byte markers for a binary dump."""
-    raw = path.read_bytes()
-    entropy = shannon_entropy(raw)
-    unique_bytes = len(set(raw))
-    non_zero = len(raw) - raw.count(0)
-    non_ff = len(raw) - raw.count(0xFF)
-    last_byte = raw[-1] if raw else None
-    return DumpAnalysis(
-        file_name=path.name,
-        size_bytes=len(raw),
-        sha256=sha256_file(path),
-        shannon_entropy=entropy,
-        unique_bytes=unique_bytes,
-        non_zero_bytes=non_zero,
-        non_ff_bytes=non_ff,
-        last_byte=last_byte,
-        classification=classify_entropy(entropy, unique_bytes),
-    )
-
-
-def save_dumps_state(state_dir: Path, dumps: Iterable[DumpAnalysis]) -> None:
-    """Persist and merge analyzed dump summaries into state/dumps.json."""
+def save_gpt_state(state_dir: Path, table: GptTable) -> Path:
+    """Write parsed GPT table into state/gpt.json."""
     state_dir.mkdir(parents=True, exist_ok=True)
-    dumps_path = state_dir / "dumps.json"
-    existing: dict[str, DumpAnalysis] = {}
-    if dumps_path.is_file():
-        for item in json.loads(dumps_path.read_text(encoding="utf-8")):
-            entry = DumpAnalysis(**item)
-            existing[entry.file_name] = entry
-    for dump in dumps:
-        existing[dump.file_name] = dump
-    ordered = [existing[k].to_dict() for k in sorted(existing)]
-    dumps_path.write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    out = state_dir / "gpt.json"
+    out.write_text(json.dumps(table.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return out

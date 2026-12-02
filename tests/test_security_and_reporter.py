@@ -2,92 +2,85 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from mobile_dfir_kit.models import CaseReport, DeviceProfile, DumpAnalysis
+
+from mobile_dfir_kit import __version__
+from mobile_dfir_kit.models import (
+    BromAcquisition,
+    CaseReport,
+    DeviceProfile,
+    DumpAnalysis,
+)
 from mobile_dfir_kit.reporter import write_reports
 from mobile_dfir_kit.security_eval import evaluate_security
 
 
 class TestSecurityAndReporter(unittest.TestCase):
-    def test_evaluate_security_and_write_redacted_reports(self) -> None:
+    def test_cross_layer_matrix_and_8_section_report(self) -> None:
         profile = DeviceProfile(
             serial="SECRET998877",
             manufacturer="HONOR",
             model="CRT-LX1",
             soc_hardware="mt6768",
-            android_version="12",
-            security_patch="2023-05-01",
-            crypto_type="file",
-            crypto_state="encrypted",
+            android_version="14",
+            security_patch="2024-12-01",
+            flash_locked="1",
             verified_boot_state="green",
             selinux_mode="Enforcing",
+            crypto_type="file",
+            crypto_state="encrypted",
             debuggable="0",
             airplane_mode_on=True,
+        )
+        brom = BromAcquisition(
+            hw_code="0x707",
+            target_config_hex="0xe5",
+            sbc=True,
+            sla=False,
+            daa=True,
+            exploit_used="kamakiri",
+            bypass_succeeded=True,
+            emmc_id="Y2P128",
         )
         dumps = [
             DumpAnalysis(
                 file_name="frp.bin",
-                size_bytes=524288,
-                sha256="abc",
-                shannon_entropy=0.01,
-                unique_bytes=2,
-                non_zero_bytes=1,
-                non_ff_bytes=524288,
-                last_byte=0,
+                size_bytes=1048576,
+                sha256="deadbeef" * 8,
+                shannon_entropy=0.0005,
+                zero_ratio=0.9999,
                 classification="empty_or_uniform",
+                signatures_found=[],
             )
         ]
-        assessment = evaluate_security(profile, gpt=None, dumps=dumps)
-        self.assertGreaterEqual(len(assessment.findings), 6)
-        self.assertTrue(0 <= assessment.score <= 100)
+
+        assessment = evaluate_security(profile, brom=brom, gpt=None, dumps=dumps)
+        statuses = {row.control: row.status for row in assessment.checks}
+        self.assertEqual(statuses["File-Based Encryption (FBE)"], "ENFORCED")
+        self.assertEqual(statuses["Lock State & Verified Boot"], "ENFORCED")
+        self.assertEqual(statuses["SBC / DAA / SLA & BROM Exploit"], "BYPASSED")
+        self.assertIn("Cross-Layer Observation", assessment.cross_layer_observation)
 
         report = CaseReport(
-            case_id="honor-01",
-            generated_at="2026-11-29T19:30:00Z",
+            case_id="honor_x8a",
+            generated_at_utc="2026-12-01T20:00:00Z",
+            tool_version=__version__,
             device=profile,
+            brom=brom,
             dumps=dumps,
             security=assessment,
         )
+
         with tempfile.TemporaryDirectory() as tmp:
             md_path, json_path = write_reports(Path(tmp), report, redact=True)
             md_text = md_path.read_text(encoding="utf-8")
-            json_text = json_path.read_text(encoding="utf-8")
-            self.assertIn("CRT-LX1", md_text)
-            self.assertIn("frp.bin", md_text)
-            self.assertNotIn("SECRET998877", md_text)
-            self.assertNotIn("SECRET998877", json_text)
-            parsed = json.loads(json_text)
-            self.assertEqual(parsed["device"]["serial"], "[REDACTED]")
+            json_data = json.loads(json_path.read_text(encoding="utf-8"))
 
-    def test_write_reports_numeric_serial_preserves_valid_json(self) -> None:
-        profile = DeviceProfile(
-            serial="1024",
-            manufacturer="HONOR",
-            model="CRT-LX1",
-            soc_hardware="mt6768",
-            android_version="12",
-            security_patch="2023-05-01",
-            crypto_type="file",
-            crypto_state="encrypted",
-            verified_boot_state="green",
-            selinux_mode="Enforcing",
-            debuggable="0",
-            airplane_mode_on=True,
-        )
-        dumps = [
-            DumpAnalysis("a.bin", 1024, "abc", 1.0, 2, 10, 1024, 0, "plaintext_or_structured")
-        ]
-        report = CaseReport(
-            case_id="honor-num",
-            generated_at="2026-11-29T19:30:00Z",
-            device=profile,
-            dumps=dumps,
-            security=evaluate_security(profile, dumps=dumps),
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            _, json_path = write_reports(Path(tmp), report, redact=True)
-            parsed = json.loads(json_path.read_text(encoding="utf-8"))
-            self.assertEqual(parsed["device"]["serial"], "[REDACTED]")
-            self.assertEqual(parsed["dumps"][0]["size_bytes"], 1024)
+            for section_num in range(1, 9):
+                self.assertIn(f"## {section_num}. ", md_text)
+            self.assertNotIn("SECRET998877", md_text)
+            self.assertNotIn("/100", md_text)
+            self.assertEqual(json_data["device"]["serial"], "[REDACTED]")
+            self.assertNotIn("score", json_data["security"])
 
 
 if __name__ == "__main__":

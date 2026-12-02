@@ -1,4 +1,4 @@
-"""Core dataclasses for Mobile-DFIR-Kit cases, partitions, artifacts, and reports."""
+"""Data contracts for Mobile-DFIR-Kit (pure dataclasses + JSON serialization)."""
 
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -14,20 +14,60 @@ class SerializableMixin:
 
 @dataclass
 class DeviceProfile(SerializableMixin):
-    """Logical device telemetry and security state collected via ADB."""
+    """Logical device telemetry and security configuration collected via ADB."""
 
     serial: str
     manufacturer: str
     model: str
     soc_hardware: str
-    android_version: str
-    security_patch: str
-    crypto_type: str
-    crypto_state: str
-    verified_boot_state: str
-    selinux_mode: str
-    debuggable: str
-    airplane_mode_on: bool
+    soc_model: str = "unknown"
+    abi: str = "unknown"
+    android_version: str = "unknown"
+    security_patch: str = "unknown"
+    build_display: str = "unknown"
+    flash_locked: str = "unknown"
+    verified_boot_state: str = "unknown"
+    selinux_mode: str = "unknown"
+    crypto_type: str = "unknown"
+    crypto_state: str = "unknown"
+    debuggable: str = "unknown"
+    airplane_mode_on: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BromPartitionDump(SerializableMixin):
+    """Metadata of a single partition extracted via MediaTek BROM."""
+
+    name: str
+    start_byte: int
+    size_bytes: int
+    output_path: str
+
+
+@dataclass
+class BromAcquisition(SerializableMixin):
+    """Hardware configuration and extraction summary from MediaTek BROM."""
+
+    hw_code: str = "unknown"
+    chip_name: str = "unknown"
+    target_config_hex: str = "unknown"
+    sbc: bool | None = None
+    sla: bool | None = None
+    daa: bool | None = None
+    mem_read_auth: bool | None = None
+    mem_write_auth: bool | None = None
+    cmd_c8_blocked: bool | None = None
+    exploit_used: str = "none"
+    bypass_succeeded: bool = False
+    emmc_id: str = "unknown"
+    emmc_cid: str = "unknown"
+    emmc_user_size_bytes: int = 0
+    ptype: str = "kamakiri"
+    sector_size: int = 512
+    preloader_path: str | None = None
+    gpt_bin_path: str | None = None
+    extracted_partitions: list[BromPartitionDump] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -59,95 +99,102 @@ class GptTable(SerializableMixin):
 
 @dataclass
 class DumpAnalysis(SerializableMixin):
-    """Entropy and structural summary for a raw binary partition dump."""
+    """Entropy, zero-ratio, and magic-signature summary for a binary dump."""
 
     file_name: str
     size_bytes: int
     sha256: str
     shannon_entropy: float
-    unique_bytes: int
-    non_zero_bytes: int
-    non_ff_bytes: int
-    last_byte: int | None
+    zero_ratio: float
     classification: str
-
-
-@dataclass
-class BromCollectionResult(SerializableMixin):
-    """Summary of low-level MediaTek BootROM acquisition via mtkclient."""
-
-    gpt: GptTable | None = None
-    dumps: list[DumpAnalysis] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    signatures_found: list[str] = field(default_factory=list)
 
 
 @dataclass
 class ArtifactEntry(SerializableMixin):
-    """Metadata summary for an acquired user/shared-storage artifact."""
+    """Metadata summary for a pulled storage artifact."""
 
     rel_path: str
     size_bytes: int
-    mtime_utc: str
     sha256: str
-    exif_datetime: str | None = None
-    sqlite_tables: dict[str, int] = field(default_factory=dict)
+    extension: str
+    mtime_utc: str
+    exif_timestamp_utc: str | None = None
+    camera_model: str | None = None
     notes: list[str] = field(default_factory=list)
 
 
 @dataclass
 class TimelineEvent(SerializableMixin):
-    """Timestamped forensic event from logs or pulled artifacts."""
+    """Single chronological event strictly formatted in ISO-8601 UTC."""
 
-    timestamp: str
+    timestamp_utc: str
     source: str
     detail: str
 
 
 @dataclass
-class SecurityFinding(SerializableMixin):
-    """Single security posture check result and mitigation guidance."""
+class SecurityCheckRow(SerializableMixin):
+    """Fact-based verification row for a single security layer control."""
 
-    severity: str
+    layer: str
     control: str
     status: str
-    detail: str
-    recommendation: str
+    evidence: str
 
 
 @dataclass
 class SecurityAssessment(SerializableMixin):
-    """Aggregated security posture score and threat-model findings."""
+    """Three-layer security verification matrix and cross-layer note."""
 
-    score: int
-    findings: list[SecurityFinding] = field(default_factory=list)
+    checks: list[SecurityCheckRow] = field(default_factory=list)
+    cross_layer_observation: str = ""
 
 
 @dataclass
 class CustodyRecord(SerializableMixin):
-    """Single immutable evidence entry in the SHA-256 Chain of Custody manifest."""
+    """Single immutable evidence entry in manifest.sha256.json."""
 
     rel_path: str
-    sha256: str
     size_bytes: int
+    sha256: str
+    captured_at_utc: str
+    source: str
+    method: str
+
+
+@dataclass
+class CustodyFileStatus(SerializableMixin):
+    """Per-file Chain of Custody verification outcome."""
+
+    rel_path: str
+    size_bytes: int
+    sha256: str
+    status: str
+    source: str = ""
+    method: str = ""
 
 
 @dataclass
 class CustodyVerificationResult(SerializableMixin):
-    """Verification outcome against a Chain of Custody manifest."""
+    """Verification outcome against manifest.sha256.json."""
 
     valid: bool
-    matched: list[str] = field(default_factory=list)
-    modified: list[str] = field(default_factory=list)
+    verified: list[str] = field(default_factory=list)
+    mismatch: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    files: list[CustodyFileStatus] = field(default_factory=list)
 
 
 @dataclass
 class CaseReport(SerializableMixin):
-    """Complete DFIR investigation and security evaluation report."""
+    """Complete forensic acquisition and verification report."""
 
     case_id: str
-    generated_at: str
+    generated_at_utc: str
+    tool_version: str
     device: DeviceProfile | None = None
+    brom: BromAcquisition | None = None
     gpt: GptTable | None = None
     dumps: list[DumpAnalysis] = field(default_factory=list)
     artifacts: list[ArtifactEntry] = field(default_factory=list)

@@ -14,6 +14,9 @@ mtkclient/
 cases/
 evidence/
 dumps/
+logs/
+.state
+hwparam.json
 *.bin
 *.img
 *.raw

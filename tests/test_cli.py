@@ -1,121 +1,55 @@
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from mobile_dfir_kit.cli import main
-from mobile_dfir_kit.models import BromCollectionResult, DeviceProfile
+from mobile_dfir_kit.custody import build_manifest
 from tests.test_gpt_analyzer import build_synthetic_gpt
 
 
 class TestCli(unittest.TestCase):
-    def test_cli_parse_gpt_analyze_dump_report_and_verify_end_to_end(self) -> None:
+    def test_analyze_report_verify_smoke(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             case_dir = Path(tmp) / "case_honor"
+            raw_adb = case_dir / "raw" / "adb"
             raw_brom = case_dir / "raw" / "brom"
+            raw_adb.mkdir(parents=True)
             raw_brom.mkdir(parents=True)
+
+            (raw_adb / "airplane_mode.txt").write_text("1\n", encoding="utf-8")
+            (raw_adb / "getenforce.txt").write_text("Enforcing\n", encoding="utf-8")
+            (raw_adb / "getprop.txt").write_text(
+                "[ro.product.manufacturer]: [HONOR]\n"
+                "[ro.product.model]: [CRT-LX1]\n"
+                "[ro.hardware]: [mt6768]\n"
+                "[ro.crypto.type]: [file]\n"
+                "[ro.crypto.state]: [encrypted]\n"
+                "[ro.boot.flash.locked]: [1]\n"
+                "[ro.boot.verifiedbootstate]: [green]\n"
+                "[ro.debuggable]: [0]\n",
+                encoding="utf-8",
+            )
             gpt_file = raw_brom / "gpt.bin"
             gpt_file.write_bytes(build_synthetic_gpt(512))
             frp_file = raw_brom / "frp.bin"
-            frp_file.write_bytes(b"\x00" * 512)
+            frp_file.write_bytes(b"\x00" * 1024)
 
-            rc1 = main(["parse-gpt", str(gpt_file), "--case-dir", str(case_dir)])
-            rc2 = main(["analyze-dump", str(frp_file), "--case-dir", str(case_dir)])
-            rc3 = main(["report", "--case-dir", str(case_dir)])
-            self.assertEqual(rc1, 0)
-            self.assertEqual(rc2, 0)
-            self.assertEqual(rc3, 0)
-            self.assertTrue((case_dir / "state" / "gpt.json").exists())
-            self.assertTrue((case_dir / "state" / "dumps.json").exists())
-            self.assertTrue((case_dir / "report.md").exists())
-            self.assertTrue((case_dir / "report.json").exists())
-            self.assertTrue((case_dir / "manifest.sha256.json").exists())
+            build_manifest(case_dir, [gpt_file, frp_file], source="brom", method="brom_ro")
 
-            rc4 = main(["verify", str(case_dir / "manifest.sha256.json")])
-            self.assertEqual(rc4, 0)
+            self.assertEqual(main(["analyze", str(case_dir)]), 0)
+            self.assertEqual(main(["report", str(case_dir)]), 0)
+            self.assertEqual(main(["verify", str(case_dir)]), 0)
 
-            # Tampering with raw dump must fail verification even after report generation
-            frp_file.write_bytes(b"\xff" * 512)
-            rc5 = main(["verify", str(case_dir / "manifest.sha256.json")])
-            self.assertEqual(rc5, 1)
+            self.assertTrue((case_dir / "state" / "triage.json").is_file())
+            self.assertTrue((case_dir / "state" / "gpt.json").is_file())
+            self.assertTrue((case_dir / "state" / "dumps.json").is_file())
+            self.assertTrue((case_dir / "state" / "timeline.json").is_file())
+            self.assertTrue((case_dir / "report.md").is_file())
+            self.assertTrue((case_dir / "report.json").is_file())
 
-    def test_cli_triage_forwards_platform_tools_and_adb_path(self) -> None:
-        dummy_profile = DeviceProfile(
-            serial="HONOR123",
-            manufacturer="HONOR",
-            model="CRT-LX1",
-            soc_hardware="mt6768",
-            android_version="14",
-            security_patch="2024-12-01",
-            crypto_type="file",
-            crypto_state="encrypted",
-            verified_boot_state="green",
-            selinux_mode="Enforcing",
-            debuggable="0",
-            airplane_mode_on=True,
-        )
-        with patch("mobile_dfir_kit.cli.collect_triage", return_value=dummy_profile) as mock_collect:
-            rc = main(
-                [
-                    "triage",
-                    "--case-dir",
-                    "cases/test_case",
-                    "--platform-tools",
-                    "custom/platform-tools",
-                    "--adb-path",
-                    "custom/adb.exe",
-                ]
-            )
-        self.assertEqual(rc, 0)
-        mock_collect.assert_called_once()
-        kwargs = mock_collect.call_args.kwargs
-        self.assertEqual(kwargs["platform_tools_dir"], Path("custom/platform-tools"))
-        self.assertEqual(kwargs["adb_path"], Path("custom/adb.exe"))
-
-    def test_cli_brom_forwards_mtkclient_args(self) -> None:
-        dummy_res = BromCollectionResult(gpt=None, dumps=[], warnings=[])
-        with patch("mobile_dfir_kit.cli.collect_brom", return_value=dummy_res) as mock_brom:
-            rc = main(
-                [
-                    "brom",
-                    "--case-dir",
-                    "cases/honor_x8a",
-                    "--partitions",
-                    "frp",
-                    "proinfo",
-                    "--mtkclient-dir",
-                    "custom/mtkclient",
-                    "--mtk-path",
-                    "custom/mtk.py",
-                ]
-            )
-        self.assertEqual(rc, 0)
-        mock_brom.assert_called_once()
-        kwargs = mock_brom.call_args.kwargs
-        self.assertEqual(kwargs["partitions"], ("frp", "proinfo"))
-        self.assertEqual(kwargs["mtkclient_dir"], Path("custom/mtkclient"))
-        self.assertEqual(kwargs["mtk_path"], Path("custom/mtk.py"))
-
-    def test_cli_handles_subprocess_timeout_and_dot_case_dir_cleanly(self) -> None:
-        with patch(
-            "mobile_dfir_kit.cli.collect_triage",
-            side_effect=subprocess.TimeoutExpired(cmd=["adb"], timeout=30),
-        ):
-            rc = main(["triage", "--case-dir", "cases/timeout_case"])
-        self.assertEqual(rc, 1)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            fake_root = Path(tmp) / "dot_case"
-            fake_root.mkdir()
-            with (
-                patch.object(Path, "resolve", return_value=fake_root),
-                patch("mobile_dfir_kit.cli.write_reports", return_value=(fake_root / "report.md", fake_root / "report.json")) as mock_write,
-            ):
-                rc_rep = main(["report", "--case-dir", "."])
-            self.assertEqual(rc_rep, 0)
-            written_report = mock_write.call_args.args[1]
-            self.assertEqual(written_report.case_id, "dot_case")
+            # Tamper with evidence -> verify must return 1
+            frp_file.write_bytes(b"\xff" * 1024)
+            self.assertEqual(main(["verify", str(case_dir)]), 1)
 
 
 if __name__ == "__main__":
